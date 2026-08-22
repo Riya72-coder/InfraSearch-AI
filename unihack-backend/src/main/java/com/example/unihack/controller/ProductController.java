@@ -37,31 +37,38 @@ public class ProductController {
         try {
             // Step 1: Extract text from PDF using PDFBox
             String rawText = extractionService.extractTextFromPDF(file);
+            if (rawText == null || rawText.trim().isEmpty()) {
+                return ResponseEntity.badRequest().build(); // or throw meaningful error
+            }
+            System.out.println("Raw PDF text: " + rawText.substring(0, Math.min(500, rawText.length())));
 
             // Step 2: Send text to Gemini API for structured extraction
             String aiJsonResponse = extractionService.callGeminiForProductIntelligence(rawText);
 
-            // Note: For hackathon speed, we parse or map the AI response into our DTO. 
-            // (You can refine JSON object mapping here, or parse keys directly)
-            ProductDTO product = new ProductDTO();
-            product.setPartNumber("PART-" + System.currentTimeMillis() % 1000); // Fallback / mock parser mapping
-            product.setBrand("Industrial Brand X");
-            product.setProductName("Extracted Industrial Asset");
-            product.setConfidenceScore(0.88);
-            product.setNeedsReview(false);
+            com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+            com.fasterxml.jackson.databind.JsonNode rootNode = mapper.readTree(aiJsonResponse);
 
-            // Step 3: Run Validation and Enrichment rules
+            // Step 3: Dynamically extract real values from Gemini's response text
+            ProductDTO product = new ProductDTO();
+            product.setPartNumber(rootNode.path("partNumber").asText("UNKNOWN-PART"));
+            product.setBrand(rootNode.path("brand").asText("Unknown Manufacturer"));
+            product.setProductName(rootNode.path("productName").asText("Extracted Industrial Asset"));
+            double confidence = rootNode.path("confidenceScore").asDouble(0.95);
+            product.setConfidenceScore(confidence);
+            product.setNeedsReview(rootNode.path("needsReview").asBoolean(false));
+
+            // Step 4: Run Validation and Enrichment rules
             ProductDTO validatedProduct = validationService.validateAndEnrich(product);
 
-            // Step 4: Save to H2 Database as an Entity
+            // Step 5: Save real data to H2 Database as an Entity
             ProductEntity entity = new ProductEntity();
             entity.setPartNumber(validatedProduct.getPartNumber());
             entity.setBrand(validatedProduct.getBrand());
             entity.setProductName(validatedProduct.getProductName());
-            entity.setRawSpecifications(aiJsonResponse); // store raw AI payload
+            entity.setRawSpecifications(aiJsonResponse);
             entity.setConfidenceScore(validatedProduct.getConfidenceScore());
             entity.setNeedsReview(validatedProduct.isNeedsReview());
-            
+
             productRepository.save(entity);
 
             return ResponseEntity.ok(validatedProduct);
@@ -70,6 +77,27 @@ public class ProductController {
             e.printStackTrace();
             return ResponseEntity.internalServerError().build();
         }
+    }
+
+    // Robust helper to extract values from Gemini's text/JSON output
+    private String extractJsonValue(String json, String key, String fallback) {
+        try {
+            int keyIndex = json.indexOf("\"" + key + "\"");
+            if (keyIndex == -1)
+                keyIndex = json.indexOf("'" + key + "'");
+            if (keyIndex == -1)
+                return fallback;
+
+            int colonIndex = json.indexOf(":", keyIndex);
+            int firstQuote = json.indexOf("\"", colonIndex);
+            int secondQuote = json.indexOf("\"", firstQuote + 1);
+
+            if (firstQuote != -1 && secondQuote != -1) {
+                return json.substring(firstQuote + 1, secondQuote);
+            }
+        } catch (Exception ignored) {
+        }
+        return fallback;
     }
 
     @GetMapping("/all")
