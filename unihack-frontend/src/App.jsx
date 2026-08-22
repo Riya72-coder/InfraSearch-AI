@@ -51,7 +51,7 @@ function App() {
 
   return (
     <div style={{ padding: '2rem', fontFamily: 'Arial, sans-serif', maxWidth: '1200px', margin: '0 auto' }}>
-      <h1>OmniCatalog AI — Industrial Product Intelligence</h1>
+      <h1>InfraSearch AI — Industrial Product Intelligence</h1>
       <p>Transform unstructured PDFs into commerce-ready product intelligence.</p>
 
       {/* Upload Form */}
