@@ -1,0 +1,19 @@
+# Environment variables (secrets)
+.env
+.env.local
+.env.*.local
+
+# Build & target output
+target/
+build/
+.mvn/wrapper/maven-wrapper.jar
+
+# IDE files
+.vscode/
+.idea/
+*.iws
+*.iml
+*.ipr
+.classpath
+.project
+.settings/
