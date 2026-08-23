@@ -13,11 +13,14 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
 @Service
 public class ExtractionService {
 
-    // Using Groq (groq.com) — FREE tier, OpenAI-compatible API
-    private static final String GROK_API_URL = "https://api.groq.com/openai/v1/chat/completions";
+    private static final String GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions";
 
     @Value("${groq.api.key:}")
     private String apiKey;
@@ -29,28 +32,38 @@ public class ExtractionService {
         }
     }
 
-    public String callGeminiForProductIntelligence(String rawPdfText) throws Exception {
+    public String callGroqForProductIntelligence(String rawPdfText) throws Exception {
         HttpClient client = HttpClient.newHttpClient();
 
-        String prompt = "You are an industrial product intelligence AI. Extract clean structured data from this product datasheet text. "
-                + "Return ONLY a valid JSON object with keys: partNumber, brand, productName, technicalSpecifications (a map of key-value pairs), "
-                + "confidenceScore (a decimal between 0.0 and 1.0), and needsReview (boolean true if any key specs are missing). "
-                + "Here is the text:\n" + rawPdfText;
+        String prompt = "You are an industrial product intelligence AI. Extract clean structured data from this datasheet text. "
+                + "Carefully check for any conflicting, ambiguous, or inconsistent values across different sections or fragments "
+                + "(e.g., different weights, voltages, speeds, efficiency ratings, dimensions, certifications). "
+                + "Return ONLY a valid JSON object (no markdown, no explanation) with these exact keys:\n"
+                + "- \"partNumber\": string (the product part number, model number, catalog number, type code, or item reference — look for labels like 'Part No', 'Model', 'Type', 'Cat. No', 'Item No', 'Reference', 'Order Code', or any alphanumeric identifier. NEVER return 'UNKNOWN' — if truly not found, infer from the product name or return the most specific identifier available)\n"
+                + "- \"brand\": string (manufacturer or brand name)\n"
+                + "- \"productName\": string (full product name)\n"
+                + "- \"technicalSpecifications\": object (key-value pairs of all extracted specs like voltage, weight, dimensions, etc.)\n"
+                + "- \"confidenceScore\": number (between 0.0 and 1.0, lower if data is sparse or conflicts exist)\n"
+                + "- \"needsReview\": boolean (true if ANY conflicts or missing critical data found)\n"
+                + "- \"conflictTitle\": string (short summary of the main conflict, e.g. 'Weight Discrepancy' or 'No Conflicts Found')\n"
+                + "- \"conflictDescription\": string (detailed explanation of what values conflict and where they appear)\n"
+                + "- \"discrepantValues\": array of objects, each with {\"attribute\": string, \"sourceA\": string, \"sourceB\": string} "
+                + "representing each specific conflicting pair found. If no conflicts, return an empty array [].\n\n"
+                + "Here is the datasheet text:\n" + rawPdfText;
 
-        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        ObjectMapper mapper = new ObjectMapper();
 
-        // Grok uses OpenAI-compatible messages format
         String requestBody = mapper.writeValueAsString(
                 mapper.createObjectNode()
-                        .put("model", "groq/compound-mini").<com.fasterxml.jackson.databind.node.ObjectNode>set(
-                                "messages",
+                        .put("model", "groq/compound-mini")
+                        .<ObjectNode>set("messages",
                                 mapper.createArrayNode().add(
                                         mapper.createObjectNode()
                                                 .put("role", "user")
                                                 .put("content", prompt))));
 
         HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create(GROK_API_URL))
+                .uri(URI.create(GROQ_API_URL))
                 .header("Content-Type", "application/json")
                 .header("Authorization", "Bearer " + apiKey)
                 .POST(HttpRequest.BodyPublishers.ofString(requestBody))
@@ -58,10 +71,11 @@ public class ExtractionService {
 
         HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
 
-        com.fasterxml.jackson.databind.JsonNode rootNode = mapper.readTree(response.body());
+        JsonNode rootNode = mapper.readTree(response.body());
 
         try {
             String innerText = rootNode.path("choices").get(0).path("message").path("content").asText();
+            // Strip thinking tags from models that include them
             if (innerText.contains("</think>")) {
                 innerText = innerText.substring(innerText.indexOf("</think>") + 8);
             }
@@ -70,9 +84,5 @@ public class ExtractionService {
             System.err.println("Groq API error body: " + response.body());
             throw new RuntimeException("Groq extraction failed: " + response.body());
         }
-    }
-
-    private String escapeJson(String text) {
-        return "\"" + text.replace("\"", "\\\"").replace("\n", " ").replace("\r", "") + "\"";
     }
 }

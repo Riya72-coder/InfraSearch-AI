@@ -13,4 +13,6 @@ public class ProductDTO {
     private Map<String, String> technicalSpecifications; // e.g., Voltage, Material, Dimensions
     private double confidenceScore;
     private boolean needsReview;
+    // "needs_review" | "resolved_pending_approval" | "verified"
+    private String status;
 }
